@@ -1,4 +1,4 @@
-// REFERENCE IMPLEMENTATION ONLY -- Section 7.
+// REFERENCE IMPLEMENTATION ONLY -- Section 2.
 //
 // Drop this file into src/agent/ and mount it from app.js. Verified against
 // @modelcontextprotocol/sdk 1.32.2 with a real MCP client (listTools +
@@ -24,9 +24,12 @@
 const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js');
 const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/server/streamableHttp.js');
 const { z } = require('zod');
-const inventoryClient = require('../clients/inventoryClient');
 const reservationService = require('../services/reservationService');
 
+// Every tool below calls reservationService directly, including for
+// capacity and availability: reservationService.getCapacity()/
+// checkAvailability() are the single source of truth for the overbooking
+// formula (pre-lab setup section 3), so this file never recomputes it.
 function buildServer() {
   const server = new McpServer({ name: 'reservation-agent', version: '1.0.0' });
 
@@ -37,11 +40,11 @@ function buildServer() {
       inputSchema: { propertyId: z.string(), roomType: z.string() },
     },
     async ({ propertyId, roomType }) => {
-      const inventory = await inventoryClient.getInventory(propertyId, roomType);
+      const info = await reservationService.getCapacity(propertyId, roomType);
       const result = {
-        publishedRooms: inventory.publishedRooms,
-        bookedRooms: inventory.bookedRooms,
-        available: inventory.publishedRooms - inventory.bookedRooms,
+        publishedRooms: info.publishedRooms,
+        bookedRooms: info.bookedRooms,
+        available: info.available,
       };
       return { content: [{ type: 'text', text: JSON.stringify(result) }] };
     }
@@ -55,9 +58,7 @@ function buildServer() {
       inputSchema: { propertyId: z.string(), roomType: z.string(), rooms: z.number().int().positive() },
     },
     async ({ propertyId, roomType, rooms }) => {
-      const inventory = await inventoryClient.getInventory(propertyId, roomType);
-      const available = inventory.publishedRooms - inventory.bookedRooms;
-      const result = { canBook: rooms <= available, available };
+      const result = await reservationService.checkAvailability(propertyId, roomType, rooms);
       return { content: [{ type: 'text', text: JSON.stringify(result) }] };
     }
   );
@@ -66,7 +67,7 @@ function buildServer() {
     'create_reservation',
     {
       description:
-        'Create a reservation for a property, room type, number of rooms and guest. Books exactly the requested number of rooms, or returns the service\'s rejection reason unchanged. State-changing -- the caller must confirm with the user before invoking this.',
+        'Create a reservation for a property, room type, number of rooms and guest. Books exactly the requested number of rooms, or returns the service\'s rejection reason unchanged. State-changing -- requires confirmed: true, which must only be set after the user has explicitly agreed to this exact booking in the conversation; never infer consent from the request\'s wording alone.',
       inputSchema: {
         propertyId: z.string(),
         roomType: z.string(),
@@ -75,9 +76,16 @@ function buildServer() {
         guestEmail: z.string(),
         checkIn: z.string(),
         checkOut: z.string(),
+        confirmed: z.boolean(),
       },
     },
     async (input) => {
+      // Section 4 hardening: reject before ever calling the service if the
+      // caller hasn't set confirmed: true -- same rule Section 5's A2A
+      // interface enforces for this same operation.
+      if (input.confirmed !== true) {
+        throw new Error('create_reservation requires confirmed: true');
+      }
       // BookingRejectedError propagates as-is -- the tool layer never
       // soft-catches or rewords the service's rejection reason. The SDK
       // itself catches the throw and returns it as a tool result with

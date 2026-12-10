@@ -11,9 +11,9 @@ app.get('/health', (req, res) => {
 
 app.use('/api/reservations', reservationsRouter);
 
-// Agent interfaces (MCP in section 7, A2A in extended activity E4) get
-// mounted here too, alongside the REST routes above -- same app, same
-// service module, no second process.
+// Agent interfaces (MCP in Section 2, A2A in Section 5) get mounted here
+// too, alongside the REST routes above -- same app, same service module,
+// no second process.
 
 app.use(errorHandler);
 

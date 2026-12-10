@@ -1,4 +1,4 @@
-// REFERENCE IMPLEMENTATION ONLY -- Extended activity E4.
+// REFERENCE IMPLEMENTATION ONLY -- Section 5.
 //
 // Drop this file into src/agent/ and mount it from app.js:
 //
@@ -12,7 +12,6 @@
 // status mapping in src/errors/index.js -- the same business rule, reported
 // two different ways depending on which interface asked.
 const { Router } = require('express');
-const inventoryClient = require('../clients/inventoryClient');
 const reservationService = require('../services/reservationService');
 const { BookingRejectedError } = require('../errors');
 
@@ -54,24 +53,23 @@ router.post('/a2a/tasks', async (req, res) => {
 });
 
 // Read-only -- no capacity math here, just translating the task input into
-// the same inventoryClient call the REST path and the MCP tools use.
+// the same reservationService.getCapacity() call the REST path (Section
+// 1's pre-lab feature) and the MCP tools (Section 2) use.
 async function getCapacity(input) {
-  const inventory = await inventoryClient.getInventory(input.propertyId, input.roomType);
+  const info = await reservationService.getCapacity(input.propertyId, input.roomType);
   return {
-    publishedRooms: inventory.publishedRooms,
-    bookedRooms: inventory.bookedRooms,
-    available: inventory.publishedRooms - inventory.bookedRooms,
+    publishedRooms: info.publishedRooms,
+    bookedRooms: info.bookedRooms,
+    available: info.available,
   };
 }
 
 async function checkAvailability(input) {
-  const inventory = await inventoryClient.getInventory(input.propertyId, input.roomType);
-  const available = inventory.publishedRooms - inventory.bookedRooms;
-  return { canBook: input.rooms <= available, available };
+  return reservationService.checkAvailability(input.propertyId, input.roomType, input.rooms);
 }
 
 // State-changing -- requires the caller to have already confirmed with a
-// human, the same rule Section 7's hardening applies to the MCP tool.
+// human, the same rule Section 4's hardening applies to the MCP tool.
 async function createReservation(input) {
   if (input.confirmed !== true) {
     throw new Error('create_reservation requires "confirmed": true in the task input');
